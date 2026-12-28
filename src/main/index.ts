@@ -1,8 +1,9 @@
-﻿import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { scanRepo } from './scanner'
+import { plan, apply, finish, type Change, type Theme } from './theme'
 
 function createWindow(): void {
   // Create the browser window.
@@ -52,9 +53,27 @@ app.whenReady().then(() => {
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))
-  ipcMain.handle('scan-repo', async () => {
+  let planned: { repo: string; changes: Change[] } | null = null
+  let applied: { repo: string; base: string; branch: string } | null = null
+  ipcMain.handle('pick-repo', async () => {
     const result = await dialog.showOpenDialog({ properties: ['openDirectory'] })
-    return result.canceled ? null : scanRepo(result.filePaths[0])
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('scan-repo', (_, repo: string) => scanRepo(repo))
+  ipcMain.handle('plan', async (_, repo: string, theme: Theme) => {
+    planned = { repo, changes: await plan(repo, theme) }
+    return planned.changes
+  })
+  ipcMain.handle('apply', async () => {
+    if (!planned?.changes.length || applied) throw new Error('Preview the changes first.')
+    applied = { repo: planned.repo, ...(await apply(planned.repo, planned.changes)) }
+    planned = null
+    return applied.branch
+  })
+  ipcMain.handle('finish', async (_, keep: boolean) => {
+    if (!applied) return
+    await finish(applied.repo, applied.base, applied.branch, keep)
+    applied = null
   })
 
   createWindow()

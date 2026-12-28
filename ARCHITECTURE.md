@@ -19,6 +19,10 @@ Add project → business context (business.md) → preview on localhost → scan
 | Suggestions, chat | Sample data / disabled |
 | Diff, apply, rollback, library, plugin | Not built |
 
+## Phase 1 update
+Built: saved repo path, color and font scan, theme plan and diff, apply on a `bildby/*` branch, Vite build check, keep or roll back (`src/main/theme.ts`). This supersedes the older rows above for these items. Git is called directly, without simple-git.
+Missing: screenshot check, `tsc` check, Tailwind and inline-style colors. A pending apply is held in memory, so restarting the app leaves the repo on the `bildby/*` branch.
+
 ## Processes
 - Renderer (`src/renderer/src`): React UI only. No file system access.
 - Preload (`src/preload`): the only bridge. Keep `index.d.ts` in sync.

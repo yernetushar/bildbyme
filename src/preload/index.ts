@@ -1,7 +1,14 @@
 import { electronAPI } from '@electron-toolkit/preload'
 import { contextBridge, ipcRenderer } from 'electron'
 
-const api = { scanRepo: () => ipcRenderer.invoke('scan-repo') }
+const api = {
+  pickRepo: () => ipcRenderer.invoke('pick-repo'),
+  scanRepo: (repo: string) => ipcRenderer.invoke('scan-repo', repo),
+  plan: (repo: string, theme: { colors: string[]; font: string }) =>
+    ipcRenderer.invoke('plan', repo, theme),
+  apply: () => ipcRenderer.invoke('apply'),
+  finish: (keep: boolean) => ipcRenderer.invoke('finish', keep)
+}
 
 // Use `contextBridge` APIs to expose Electron APIs to
 // renderer only if context isolation is enabled, otherwise

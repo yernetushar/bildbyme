@@ -40,3 +40,4 @@ footer { grid-column: 1 / -1; border-top: 1px solid #dde0e4; background: #f4f5f6
 .overlay { position: fixed; inset: 0; background: #0005; display: grid; place-items: center; }
 .dialog { background: #fff; padding: 18px; border-radius: 8px; width: 420px; max-height: 90vh; overflow: auto; }
 .dialog label { display: block; margin-top: 8px; } .dialog label input { display: block; width: 100%; }
+pre { background: #f4f5f6; padding: 8px; overflow: auto; font-size: 12px; margin: 0; }

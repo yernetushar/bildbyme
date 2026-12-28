@@ -2,7 +2,7 @@ import { useEffect, useState, type JSX } from 'react'
 import './ui.css'
 
 type Item = { element: string; file: string; line: number }
-type Project = { id: number; name: string; port: string; items: Item[]; context: string }
+type Project = { id: number; name: string; port: string; items: Item[]; context: string; repo?: string }
 
 const palettes = [
   { name: 'Harbor', colors: ['#1d4e89', '#0f766e', '#eef3f8', '#14213d'] },
@@ -41,6 +41,9 @@ export default function App(): JSX.Element {
   const [dialog, setDialog] = useState<'diff' | 'context' | null>(null)
   const [answers, setAnswers] = useState<string[]>([])
   const [status, setStatus] = useState('Ready')
+  const [changes, setChanges] = useState<{ file: string; before: string | null; after: string }[]>([])
+  const [pending, setPending] = useState(false)
+  const [busy, setBusy] = useState(false)
   const project = projects.find((p) => p.id === activeId)
 
   useEffect(() => localStorage.setItem('projects', JSON.stringify(projects)), [projects])
@@ -49,22 +52,52 @@ export default function App(): JSX.Element {
     setProjects((all) => all.map((p) => (p.id === id ? { ...p, ...patch } : p)))
 
   function open(id: number): void {
+    if (pending || busy) return
     setActiveId(id)
     setUrl('')
     setPicked([])
     setStatus('Ready')
   }
-  async function scan(id: number): Promise<void> {
-    setStatus('Choose the repo folder to scan')
+  async function run(label: string, task: () => Promise<string>): Promise<void> {
+    setBusy(true)
+    setStatus(label)
     try {
-      const items = await window.api.scanRepo()
-      if (!items) return setStatus('Scan cancelled')
-      update(id, { items })
-      setStatus(`Scan complete: ${items.length} elements`)
-    } catch {
-      setStatus('Scan failed. Check that the folder is a React + Vite project.')
+      setStatus(await task())
+    } catch (error) {
+      setStatus((error as Error).message.replace(/^Error invoking remote method '.*?': (Error: )?/, ''))
     }
+    setBusy(false)
   }
+  const scan = (id: number, saved?: string): Promise<void> =>
+    run('Scanning', async () => {
+      const repo = saved || (await window.api.pickRepo())
+      if (!repo) return 'Scan cancelled'
+      const items = await window.api.scanRepo(repo)
+      update(id, { repo, items })
+      return `Scan complete: ${items.length} items in ${repo}`
+    })
+  const previewDiff = (): Promise<void> =>
+    run('Preparing diff', async () => {
+      if (!project?.repo) return 'Scan a repo first'
+      const next = await window.api.plan(project.repo, { colors: palettes[palette].colors, font })
+      setChanges(next)
+      setDialog('diff')
+      return next.length ? `${next.length} files will change` : 'No theme changes found in tracked CSS files'
+    })
+  const applyTheme = (): Promise<void> => {
+    setDialog(null)
+    return run('Applying and building', async () => {
+      const branch = await window.api.apply()
+      setPending(true)
+      return `Build passed on ${branch}. Check the preview, then keep or roll back.`
+    })
+  }
+  const finish = (keep: boolean): Promise<void> =>
+    run('Updating Git', async () => {
+      await window.api.finish(keep)
+      setPending(false)
+      return keep ? 'Changes kept' : 'Rolled back'
+    })
   function add(): void {
     if (!name?.trim()) return
     const id = Date.now()
@@ -73,6 +106,7 @@ export default function App(): JSX.Element {
     open(id)
     scan(id)
   }
+  // Projects stay locked while a change waits for Keep or Roll back
   function preview(): void {
     if (!project) return
     if (project.port === window.location.port) return setStatus('That port is bildbyme itself. Use your app’s port.')
@@ -91,7 +125,7 @@ export default function App(): JSX.Element {
       <aside className="side">
         <div className="head">
           <h2>Projects</h2>
-          <button onClick={() => setName('')} title="Add project">+</button>
+          <button disabled={pending || busy} onClick={() => setName('')} title="Add project">+</button>
         </div>
         {name !== null && (
           <input autoFocus placeholder="Project name, then Enter" value={name}
@@ -121,7 +155,8 @@ export default function App(): JSX.Element {
               <label>localhost:<input className="port" value={project.port}
                 onChange={(e) => update(project.id, { port: e.target.value.replace(/\D/g, '') })} /></label>
               <button onClick={preview}>Load</button>
-              <button className="primary" onClick={() => scan(project.id)}>Scan</button>
+              <button className="primary" disabled={busy} onClick={() => scan(project.id, project.repo)}>Scan</button>
+              <button disabled={busy || pending} onClick={() => scan(project.id)}>Change repo</button>
               <span className="grow" />
               <div className="seg">
                 <button className={mobile ? '' : 'on'} onClick={() => setMobile(false)}>Desktop</button>
@@ -154,7 +189,7 @@ export default function App(): JSX.Element {
                 )) : <p>No elements yet. Run a scan.</p>
               ) : (
                 <>
-                  <p className="note">Sample suggestions. They are not based on your code yet.</p>
+                  <p className="note">Palette and font can be applied. Component suggestions are samples.</p>
                   <h3>Palette</h3>
                   {palettes.map((p, i) => (
                     <button key={p.name} className={i === palette ? 'nav on swatch' : 'nav swatch'} onClick={() => setPalette(i)}>
@@ -184,8 +219,14 @@ export default function App(): JSX.Element {
               )}
             </div>
             <div className="actions">
-              <button onClick={() => setDialog('diff')}>Preview diff</button>
-              <button className="primary" disabled title="Available after Git checkpoint and codemods are built">Apply</button>
+              {pending ? (
+                <>
+                  <button disabled={busy} onClick={() => finish(false)}>Roll back</button>
+                  <button className="primary" disabled={busy} onClick={() => finish(true)}>Keep changes</button>
+                </>
+              ) : (
+                <button className="primary" disabled={busy} onClick={previewDiff}>Preview diff</button>
+              )}
             </div>
           </aside>
         </>
@@ -199,10 +240,23 @@ export default function App(): JSX.Element {
             {dialog === 'diff' ? (
               <>
                 <h2>Planned changes</h2>
-                <p>Palette: {palettes[palette].name}. Font: {font}.</p>
-                <p>Components: {picked.join(', ') || 'none selected'}.</p>
-                <p>A file diff is not available yet. No files will change.</p>
-                <button onClick={() => setDialog(null)}>Close</button>
+                <p>Theme only. Component changes are not applied yet.</p>
+                {!changes.length && <p>Nothing to change in tracked CSS files under src.</p>}
+                {changes.map((c) => {
+                  const old = c.before?.split('\n') ?? []
+                  const lines = c.after.split('\n')
+                  const extra = c.before !== null && lines[0].startsWith('@import') ? 1 : 0
+                  return (
+                    <div key={c.file}>
+                      <h3>{c.file}</h3>
+                      <pre>{lines.map((l, i) => (i < extra ? `+ ${l}\n` : l === old[i - extra] ? '' : `${old[i - extra] === undefined ? '' : `- ${old[i - extra]}\n`}+ ${l}\n`)).join('')}</pre>
+                    </div>
+                  )
+                })}
+                <div className="actions">
+                  <button onClick={() => setDialog(null)}>Cancel</button>
+                  <button className="primary" disabled={!changes.length} onClick={applyTheme}>Apply</button>
+                </div>
               </>
             ) : (
               <>

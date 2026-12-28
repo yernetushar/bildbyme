@@ -1,11 +1,12 @@
-﻿import { relative } from 'path'
+import { readFileSync } from 'fs'
+import { join, relative } from 'path'
 import { Project, SyntaxKind } from 'ts-morph'
 
-export function scanRepo(folder: string) {
+export function scanRepo(folder: string): { element: string; file: string; line: number }[] {
+  const root = folder.replace(/\\/g, '/')
   const project = new Project()
-  project.addSourceFilesAtPaths(`${folder.replace(/\\/g, '/')}/src/**/*.{tsx,jsx}`)
-
-  return project.getSourceFiles().flatMap((file) =>
+  project.addSourceFilesAtPaths(`${root}/src/**/*.{tsx,jsx}`)
+  const elements = project.getSourceFiles().flatMap((file) =>
     [
       ...file.getDescendantsOfKind(SyntaxKind.JsxOpeningElement),
       ...file.getDescendantsOfKind(SyntaxKind.JsxSelfClosingElement)
@@ -15,6 +16,19 @@ export function scanRepo(folder: string) {
         file: relative(folder, file.getFilePath()),
         line: tag.getStartLineNumber()
       }))
-      .filter((item) => ['button', 'input', 'select', 'textarea'].includes(item.element))
+      .filter((i) => ['button', 'input', 'select', 'textarea'].includes(i.element))
   )
+  const styles = project.addSourceFilesAtPaths(`${root}/src/**/*.css`)
+  const colors = styles.flatMap((file) =>
+    readFileSync(join(file.getFilePath()), 'utf8')
+      .split('\n')
+      .flatMap((text, n) =>
+        (text.match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|font-family[^;}]*/gi) ?? []).map((element) => ({
+          element,
+          file: relative(folder, file.getFilePath()),
+          line: n + 1
+        }))
+      )
+  )
+  return [...elements, ...colors]
 }
